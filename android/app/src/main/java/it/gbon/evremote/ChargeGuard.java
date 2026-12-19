@@ -11,10 +11,7 @@ import android.os.Build;
 
 import org.json.JSONObject;
 
-/**
- * Controlli periodici del limite di ricarica ad app chiusa, con allarmi esatti (consentiti anche in Doze,
- * al massimo uno ogni ~9 minuti): l'allarme avvia {@link ChargeGuardService}, che controlla e riprogramma.
- */
+/** Periodische Hintergrund-Prüfung für Ladelimit & Sofortladen-Sperre. */
 final class ChargeGuard {
     static final String ACTION_CHECK = "it.gbon.evremote.CHECK_CHARGE";
     static final String CHANNEL = "ricarica";
@@ -23,13 +20,17 @@ final class ChargeGuard {
 
     private ChargeGuard() {}
 
-    /** Prossimo controllo: vicino al limite più spesso (stima dalla velocità di ricarica), a riposo ogni 30-60 minuti. */
     static long nextDelayMs(Car car) {
         JSONObject st = car.status;
         JSONObject chg = Status.charging(st);
         if (chg == null) return 30 * MIN;
-        if (!"InProgress".equals(chg.optString("status"))) return chg.optBoolean("plugged") ? 30 * MIN : 60 * MIN;
+        if (!"InProgress".equals(chg.optString("status"))) {
+            // Wenn "Sofortladen verhindern" aktiv ist und das Kabel steckt, häufiger prüfen
+            if (chg.optBoolean("plugged") && car.preventImmediateOn()) return 15 * MIN;
+            return chg.optBoolean("plugged") ? 30 * MIN : 45 * MIN;
+        }
         if (car.s.getBool("limit_stop_sent", false)) return 30 * MIN;
+        if (!car.limitOn()) return 30 * MIN;
         Double level = Status.level(st);
         if (level == null) return 15 * MIN;
         if (level >= car.limit()) return 10 * MIN;
@@ -64,10 +65,9 @@ final class ChargeGuard {
         ((NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).cancel(NOTIF_SUMMARY);
     }
 
-    /** Attiva i controlli se il limite è acceso e i comandi remoti sono pronti; force riprogramma comunque (riavvio, aggiornamento). */
     static void ensureScheduled(Context c, boolean force) {
         Car car = Car.get(c);
-        if (!car.limitOn() || !car.s.loggedIn() || !car.s.remoteReady()) {
+        if (!car.guardActive() || !car.s.loggedIn() || !car.s.remoteReady()) {
             cancel(c);
             return;
         }
@@ -75,8 +75,8 @@ final class ChargeGuard {
     }
 
     static void createChannel(Context c) {
-        NotificationChannel ch = new NotificationChannel(CHANNEL, "Limite di ricarica", NotificationManager.IMPORTANCE_LOW);
-        ch.setDescription("Controllo della ricarica e stop al limite");
+        NotificationChannel ch = new NotificationChannel(CHANNEL, "Ladewächter", NotificationManager.IMPORTANCE_LOW);
+        ch.setDescription("Überwacht Ladelimit und Sofortladen-Sperre");
         ((NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).createNotificationChannel(ch);
     }
 
@@ -91,17 +91,16 @@ final class ChargeGuard {
                 .build();
     }
 
-    /** Notifica di riepilogo, visibile solo durante una ricarica o subito dopo uno stop al limite. */
     static void showSummary(Context c, Car car, String summary, long delayMs) {
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
         boolean charging = "InProgress".equals(Status.chargingStatus(car.status));
-        if (!charging && !summary.contains("fermata")) {
+        if (!charging && !summary.contains("gestoppt") && !summary.contains("pausiert")) {
             nm.cancel(NOTIF_SUMMARY);
             return;
         }
         Double level = Status.level(car.status);
-        String title = "Ricarica " + (level == null ? "" : Math.round(level) + "% ") + "· limite " + car.limit() + "%";
-        String text = summary + " · prossimo controllo " + Status.clock(System.currentTimeMillis() + delayMs);
+        String title = "Akku " + (level == null ? "" : Math.round(level) + " % ") + (car.limitOn() ? "· Limit " + car.limit() + " %" : "");
+        String text = summary + " · nächster Check " + Status.clock(System.currentTimeMillis() + delayMs);
         nm.notify(NOTIF_SUMMARY, notification(c, title, text));
     }
 }
