@@ -11,28 +11,28 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-/** Stato e comandi dell'auto, condivisi tra l'interfaccia e il controllo del limite di ricarica in background. */
+/** Status und Fahrzeugbefehle, geteilt zwischen UI und ChargeGuard im Hintergrund. */
 final class Car {
     interface Listener {
         void onChange();
     }
 
     static final int DEFAULT_LIMIT = 80;
-    static final int LIMIT_MIN = 15, LIMIT_MAX = 95;
+    static final int LIMIT_MIN = 50, LIMIT_MAX = 100;
 
     private static final Map<String, String> CODES = new HashMap<>();
     static {
-        CODES.put("0", "Completato");
-        CODES.put("1", "Completato");
-        CODES.put("300", "L'auto non ha risposto in tempo");
-        CODES.put("422", "Privacy attiva sull'auto");
-        CODES.put("500", "Errore dell'auto o del server");
-        CODES.put("502", "Comando duplicato");
-        CODES.put("506", "Operatore telefonico non supportato");
-        CODES.put("507", "Nessuna copertura GPS");
-        CODES.put("timeout", "Nessuna risposta entro il tempo massimo");
-        CODES.put("failed", "Fallito");
-        CODES.put("not_compatible", "Comando non compatibile con l'auto");
+        CODES.put("0", "Abgeschlossen");
+        CODES.put("1", "Abgeschlossen");
+        CODES.put("300", "Fahrzeug hat nicht rechtzeitig geantwortet");
+        CODES.put("422", "Datenschutzmodus im Fahrzeug aktiv");
+        CODES.put("500", "Fahrzeug- oder Serverfehler");
+        CODES.put("502", "Doppelter Befehl");
+        CODES.put("506", "Mobilfunkanbieter nicht unterstützt");
+        CODES.put("507", "Kein GPS-Empfang");
+        CODES.put("timeout", "Zeitüberschreitung (keine Antwort)");
+        CODES.put("failed", "Fehlgeschlagen");
+        CODES.put("not_compatible", "Befehl mit diesem Fahrzeug nicht kompatibel");
     }
 
     private static Car instance;
@@ -87,14 +87,14 @@ final class Car {
         changed();
     }
 
-    // ---------------- Stato ----------------
+    // ---------------- Status ----------------
 
     JSONObject refreshStatus(boolean verbose) throws Exception {
         long t0 = System.currentTimeMillis();
         JSONObject st = api.status(s.get("vehicle_id"));
         status = st;
         s.put("last_status", st.toString());
-        String msg = String.format(Locale.ITALY, "Stato aggiornato (%.1f s)", (System.currentTimeMillis() - t0) / 1000.0);
+        String msg = String.format(Locale.GERMANY, "Status aktualisiert (%.1f s)", (System.currentTimeMillis() - t0) / 1000.0);
         if (verbose) log.info(msg);
         else log.debug(msg);
         changed();
@@ -105,7 +105,7 @@ final class Car {
         JSONObject p = e.optJSONObject("precond_state");
         if (p != null && p.has("status")) {
             int code = p.optInt("status", -1);
-            if (code != liveClima) log.info("Evento dall'auto: clima " + climaLabel(code).toLowerCase(Locale.ITALY));
+            if (code != liveClima) log.info("Fahrzeug-Event: Klima " + climaLabel(code).toLowerCase(Locale.GERMANY));
             liveClima = code;
             liveClimaAt = System.currentTimeMillis();
         }
@@ -122,7 +122,7 @@ final class Car {
             int code = d.optInt("doors_locking_state", -1);
             Boolean locked = code == 1 || code == 7 ? Boolean.TRUE : code == 0 || code == 3 ? Boolean.FALSE : null;
             if (locked != null) {
-                if (!locked.equals(liveLocked)) log.info("Evento dall'auto: " + (locked ? "auto chiusa" : "auto aperta"));
+                if (!locked.equals(liveLocked)) log.info("Fahrzeug-Event: " + (locked ? "verriegelt" : "entriegelt"));
                 liveLocked = locked;
                 liveLockedAt = System.currentTimeMillis();
             }
@@ -132,20 +132,18 @@ final class Car {
 
     static String climaLabel(int code) {
         switch (code) {
-            case 0: return "Spento";
-            case 1: return "Acceso";
-            case 2: return "Terminato";
-            default: return "codice " + code;
+            case 0: return "Aus";
+            case 1: return "Aktiv";
+            case 2: return "Beendet";
+            default: return "Code " + code;
         }
     }
 
-    /** Stato delle serrature più recente tra evento MQTT e REST: true chiusa, false aperta, null sconosciuto. */
     Boolean locked() {
         if (liveLocked != null && liveLockedAt > Status.lockedAt(status)) return liveLocked;
         return Status.locked(status);
     }
 
-    /** Auto accesa: evento MQTT (sev_state) se più recente, altrimenti ignition.type del REST. null se sconosciuto. */
     Boolean isOn() {
         JSONObject ign = status == null ? null : status.optJSONObject("ignition");
         long restAt = ign == null ? 0 : Status.parseTime(ign.optString("createdAt", null));
@@ -158,41 +156,39 @@ final class Car {
         return liveLocked != null && liveLockedAt > Status.lockedAt(status) ? liveLockedAt : Status.lockedAt(status);
     }
 
-    // ---------------- Comandi ----------------
+    // ---------------- Befehle ----------------
 
     private void progress(String code, long sec) {
         String what;
         switch (code) {
-            case "connected": what = "connesso al server comandi"; break;
-            case "900": what = "accettato dal server"; break;
-            case "901": what = "l'auto dormiva, la sto svegliando"; break;
-            case "902": what = "verifica dello stato"; break;
-            case "903": what = "inoltrato all'auto"; break;
-            default: what = "risposta " + code; break;
+            case "connected": what = "mit Befehlsserver verbunden"; break;
+            case "900": what = "vom Server akzeptiert"; break;
+            case "901": what = "wecke Fahrzeug auf…"; break;
+            case "902": what = "Statusprüfung"; break;
+            case "903": what = "an Fahrzeug weitergeleitet"; break;
+            default: what = "Antwort " + code; break;
         }
         log.info("  +" + sec + " s  " + what);
     }
 
-    /** Testo dell'esito. activate: comando di accensione del clima (il codice 4 significa auto aperta). */
     static String describe(String service, Remote.Result r, boolean activate) {
-        if (r.ok()) return "Completato";
+        if (r.ok()) return "Abgeschlossen";
         int e = r.error();
         boolean precond = "/ThermalPrecond".equals(service);
-        if (precond && activate && ("4".equals(r.code) || e == 4)) return "auto aperta: chiudila per usare il clima da remoto";
+        if (precond && activate && ("4".equals(r.code) || e == 4)) return "Fahrzeug entriegelt: Bitte abschließen";
         if (e >= 0 && precond) {
-            String[] m = {"auto accesa: spegnila per usare il clima da remoto", "già in corso", "problema di comunicazione",
-                    "stop annullato: auto accesa", "il clima non era acceso"};
-            if (e < m.length) return m[e] + " (errore " + e + ")";
+            String[] m = {"Fahrzeug eingeschaltet: Zum Klimatisieren ausschalten", "läuft bereits", "Kommunikationsfehler",
+                    "Stopp abgebrochen: Fahrzeug ist an", "Klima war nicht aktiv"};
+            if (e < m.length) return m[e] + " (Fehler " + e + ")";
         }
         if (e >= 0 && service.startsWith("/VehCharge") && !service.equals("/VehCharge/state")) {
-            String[] m = {"sistema di ricarica in standby", "ricarica già in corso", "problema di comunicazione con la ricarica", "auto accesa"};
-            if (e < m.length) return m[e] + " (errore " + e + ")";
+            String[] m = {"Ladesystem im Standby", "Ladevorgang läuft bereits", "Kommunikationsfehler beim Laden", "Fahrzeug ist eingeschaltet"};
+            if (e < m.length) return m[e] + " (Fehler " + e + ")";
         }
         String c = CODES.get(r.code);
-        return (c != null ? c + " (codice " + r.code : "codice " + r.code) + (e >= 0 ? ", errore " + e : "") + (c != null ? ")" : "");
+        return (c != null ? c + " (Code " + r.code : "Code " + r.code) + (e >= 0 ? ", Fehler " + e : "") + (c != null ? ")" : "");
     }
 
-    /** Nuovo tentativo solo per problemi di comunicazione: un motivo preciso dell'auto (resp_data.error) è definitivo, tranne il 2. */
     private static boolean retriable(Remote.Result r) {
         int e = r.error();
         if (e >= 0) return e == 2;
@@ -201,19 +197,18 @@ final class Car {
 
     void wake() throws Exception {
         if (Boolean.TRUE.equals(isOn())) {
-            log.info("Sveglia non necessaria: l'auto risulta accesa");
+            log.info("Aufwecken nicht nötig: Fahrzeug ist an");
             return;
         }
         if (!s.allow("wakeup", 6, 20 * 60 * 1000L)) {
-            log.info("Sveglia saltata: limite di 6 ogni 20 minuti");
+            log.info("Aufwecken übersprungen: Limit (6× pro 20 min)");
             return;
         }
-        log.info("Sveglio l'auto…");
+        log.info("Wecke Fahrzeug auf…");
         Remote.Result r = remote.send("/VehCharge/state", new JSONObject().put("action", "state"), 90, this::progress);
-        log.info((r.ok() ? "Auto sveglia" : "Sveglia: " + describe("/VehCharge/state", r, false)) + " (" + r.seconds + " s)");
+        log.info((r.ok() ? "Fahrzeug wach" : "Aufwecken: " + describe("/VehCharge/state", r, false)) + " (" + r.seconds + " s)");
     }
 
-    /** Programmi del clima attuali, da reinviare con il comando (come fa l'app ufficiale). */
     private JSONObject programs() throws Exception {
         JSONObject out = new JSONObject();
         for (int i = 1; i <= 4; i++) {
@@ -242,24 +237,22 @@ final class Car {
     void climaOn() throws Exception {
         Double level = Status.level(status);
         if (level != null && level < 20 && !"InProgress".equals(Status.chargingStatus(status))) {
-            log.info("Attenzione: batteria sotto il 20% e auto non in carica, l'auto potrebbe rifiutare il clima");
+            log.info("Hinweis: Akku unter 20 % und nicht am Laden – Fahrzeug lehnt Klima evtl. ab");
         }
         if (Boolean.TRUE.equals(isOn())) {
-            log.info("Attenzione: l'auto risulta accesa. Il clima da remoto funziona solo ad auto spenta e chiusa");
+            log.info("Hinweis: Fahrzeug ist eingeschaltet. Vorklimatisierung geht nur im ausgeschalteten Zustand.");
         }
         if (Boolean.FALSE.equals(locked())) {
-            log.info("Attenzione: l'auto risulta aperta (dato delle " + Status.clock(lockedSince())
-                    + "). Il clima da remoto funziona solo con l'auto chiusa");
+            log.info("Hinweis: Fahrzeug ist entriegelt (" + Status.clock(lockedSince()) + "). Zum Klimatisieren abschließen.");
         }
         JSONObject params = new JSONObject().put("asap", "activate").put("programs", programs());
         for (int attempt = 1; attempt <= 3; attempt++) {
             if (attempt == 1) wake();
-            log.info("Accendo il clima" + (attempt > 1 ? " (tentativo " + attempt + " di 3)" : "") + "…");
+            log.info("Starte Vorklimatisierung" + (attempt > 1 ? " (Versuch " + attempt + "/3)" : "") + "…");
             long sentAt = System.currentTimeMillis();
             Remote.Result r = remote.send("/ThermalPrecond", params, 150, this::progress);
             if (r.ok() || r.error() == 1) {
-                log.info((r.ok() ? "L'auto ha accettato il comando (codice " + r.code + ", " + r.seconds + " s)"
-                        : "L'auto dice che il clima è già in corso") + ". Attendo la conferma…");
+                log.info((r.ok() ? "Befehl akzeptiert (" + r.seconds + " s)" : "Klima läuft bereits") + ". Warte auf Bestätigung…");
                 boolean confirmed = liveClima == 1 && liveClimaAt >= sentAt;
                 if (!confirmed) {
                     confirmed = remote.awaitEvent(e -> {
@@ -267,57 +260,66 @@ final class Car {
                         return p != null && p.optInt("status", -1) == 1;
                     }, 90) != null;
                 }
-                log.info(confirmed ? "Confermato dall'auto: clima acceso"
-                        : "Nessuna conferma dall'auto entro 90 s: controlla lo stato tra qualche minuto");
+                log.info(confirmed ? "Bestätigt: Vorklimatisierung aktiv"
+                        : "Keine Bestätigung innerhalb von 90 s – Status später prüfen");
                 return;
             }
-            log.info("Non riuscito: " + describe("/ThermalPrecond", r, true) + " (" + r.seconds + " s)");
+            log.info("Fehlgeschlagen: " + describe("/ThermalPrecond", r, true) + " (" + r.seconds + " s)");
             if (!retriable(r)) return;
             if (attempt < 3) {
-                log.info("Riprovo tra 20 secondi");
+                log.info("Nächster Versuch in 20 Sekunden");
                 Thread.sleep(20000);
             }
         }
-        log.info("Clima non acceso dopo 3 tentativi");
+        log.info("Vorklimatisierung nach 3 Versuchen fehlgeschlagen");
     }
 
     void climaOff() throws Exception {
         JSONObject params = new JSONObject().put("asap", "deactivate").put("programs", programs());
         for (int attempt = 1; attempt <= 2; attempt++) {
-            log.info("Spengo il clima…");
+            log.info("Stoppe Vorklimatisierung…");
             Remote.Result r = remote.send("/ThermalPrecond", params, 150, this::progress);
             if (r.ok() || r.error() == 4) {
-                log.info((r.ok() ? "Clima spento" : "Il clima era già spento") + " (" + r.seconds + " s)");
+                log.info((r.ok() ? "Vorklimatisierung gestoppt" : "Klima war bereits aus") + " (" + r.seconds + " s)");
                 return;
             }
-            log.info("Non riuscito: " + describe("/ThermalPrecond", r, false) + " (" + r.seconds + " s)");
+            log.info("Fehlgeschlagen: " + describe("/ThermalPrecond", r, false) + " (" + r.seconds + " s)");
             if (!retriable(r)) return;
             wake();
         }
     }
 
-    /** /VehCharge con l'orario della ricarica programmata: "immediate" avvia, "delayed" ferma. */
+    /** /VehCharge: "immediate" startet die Ladung, "delayed" pausiert/stoppt sie. */
     Remote.Result charge(boolean start, boolean withWake) throws Exception {
         JSONObject chg = Status.charging(status);
         int[] hm = chg == null ? null : Status.parsePt(chg.optString("nextDelayedTime", null));
         if (hm == null) {
-            log.info("Orario della ricarica programmata non disponibile: aggiorna lo stato e riprova");
+            log.info("Zeitplan-Info fehlt: Bitte zuerst Status aktualisieren");
             return null;
+        }
+        if (start) {
+            // Manuell freigegeben: Sofortladen-Sperre für diese Sitzung aufheben
+            s.putBool("charge_manual_allowed", true);
+            s.putBool("auto_paused_on_plug", false);
+            s.putBool("limit_stop_sent", false);
+        } else if (withWake) {
+            // Manuell gestoppt: bis zur nächsten Freigabe nicht automatisch laden
+            s.putBool("charge_manual_allowed", false);
         }
         JSONObject params = new JSONObject()
                 .put("program", new JSONObject().put("hour", hm[0]).put("minute", hm[1]))
                 .put("type", start ? "immediate" : "delayed");
         if (withWake) wake();
-        log.info(start ? "Avvio la ricarica…" : "Fermo la ricarica…");
+        log.info(start ? "Starte Ladevorgang…" : "Stoppe Ladevorgang…");
         Remote.Result r = remote.send("/VehCharge", params, 150, this::progress);
-        log.info((r.ok() ? (start ? "Ricarica avviata" : "Ricarica fermata") : "Non riuscito: " + describe("/VehCharge", r, false))
+        log.info((r.ok() ? (start ? "Ladevorgang gestartet" : "Ladevorgang gestoppt") : "Fehlgeschlagen: " + describe("/VehCharge", r, false))
                 + " (" + r.seconds + " s)");
+        changed();
         return r;
     }
 
-    // ---------------- ABRP (come send_abrp_data di Home Assistant) ----------------
+    // ---------------- ABRP ----------------
 
-    /** Builds without an ABRP API key (forks, local builds) have ABRP disabled. */
     static boolean abrpAvailable() {
         return !BuildConfig.ABRP_API_KEY.isEmpty();
     }
@@ -327,7 +329,6 @@ final class Car {
         return abrpAvailable() && s.getBool("abrp_on", false) && t != null && !t.trim().isEmpty();
     }
 
-    /** Telemetria ABRP dall'ultimo stato. utc = ora del dato Stellantis, non l'ora attuale. */
     JSONObject abrpTelemetry() throws Exception {
         JSONObject st = status;
         JSONObject t = new JSONObject();
@@ -344,7 +345,6 @@ final class Car {
         t.put("is_dcfc", charging && "Quick".equals(chg.optString("chargingMode")));
         JSONObject ign = st.optJSONObject("ignition");
         t.put("is_parked", ign != null && "Stop".equals(ign.optString("type")));
-        // Posizione e velocità solo se aggiornate insieme al resto: alcune auto le lasciano ferme per mesi.
         long fresh = 30 * 60_000L;
         JSONObject kin = st.optJSONObject("kinetic");
         long kinAt = kin == null ? 0 : Status.parseTime(kin.optString("createdAt", null));
@@ -372,7 +372,6 @@ final class Car {
         return t;
     }
 
-    /** Invia l'ultimo stato ad ABRP se l'invio è attivo. Ritorna true se ABRP ha risposto ok. */
     boolean sendAbrp() {
         if (!abrpOn() || status == null) return false;
         try {
@@ -383,24 +382,24 @@ final class Car {
                     + "&tlm=" + java.net.URLEncoder.encode(tlm.toString(), "UTF-8");
             String resp = Api.http("POST", url, new HashMap<>(), "");
             boolean ok = "ok".equals(new JSONObject(resp).optString("status"));
-            log.debug("ABRP <- " + resp + " per " + tlm);
-            if (!ok) log.info("ABRP ha rifiutato i dati: " + resp);
+            log.debug("ABRP <- " + resp + " für " + tlm);
+            if (!ok) log.info("ABRP hat Daten abgelehnt: " + resp);
             s.putLong("abrp_last", System.currentTimeMillis());
             s.putLong("abrp_last_data", tlm.optLong("utc") * 1000);
-            s.put("abrp_last_result", ok ? "ok" : "errore");
+            s.put("abrp_last_result", ok ? "OK" : "Fehler");
             changed();
             return ok;
         } catch (Exception e) {
             String m = String.valueOf(e.getMessage());
-            log.info("Invio ad ABRP non riuscito: " + (m.contains("Unauthorized Token") ? "token ABRP non valido, ricontrollalo" : m));
+            log.info("ABRP-Versand fehlgeschlagen: " + (m.contains("Unauthorized Token") ? "ABRP-Token ungültig" : m));
             s.putLong("abrp_last", System.currentTimeMillis());
-            s.put("abrp_last_result", "errore");
+            s.put("abrp_last_result", "Fehler");
             changed();
             return false;
         }
     }
 
-    // ---------------- Limite di ricarica (come _auto_stop_charge_at_limit di Home Assistant) ----------------
+    // ---------------- Ladelimit & Sofortladen verhindern ----------------
 
     int limit() {
         return (int) s.getLong("charge_limit", DEFAULT_LIMIT);
@@ -410,28 +409,99 @@ final class Car {
         return s.getBool("charge_limit_on", true);
     }
 
-    /** Ferma la ricarica una volta per sessione quando la batteria raggiunge il limite. Ritorna una descrizione dello stato. */
+    boolean preventImmediateOn() {
+        return s.getBool("prevent_immediate_charge", false);
+    }
+
+    /** Wird für den Hintergrund-Wächter gebraucht: aktiv, wenn Limit ODER Sofortladen-Sperre an ist. */
+    boolean guardActive() {
+        return limitOn() || preventImmediateOn();
+    }
+
+    /**
+     * Verständliche Statuszeile für die UI-Karte (Ladelimit & Einstecken).
+     */
+    String chargeGuardDescription() {
+        JSONObject chg = Status.charging(status);
+        boolean plugged = chg != null && chg.optBoolean("plugged", false);
+        String stt = chg == null ? "" : chg.optString("status", "");
+        Double level = Status.level(status);
+
+        if (!guardActive()) {
+            return "Ausgeschaltet – Fahrzeug lädt ohne Begrenzung bis 100 %.";
+        }
+        if ("Partial".equals(chg != null ? chg.optString("type") : "")) {
+            return "Fahrzeug-eigenes 80 %-Limit ist aktiv.";
+        }
+        if (s.getBool("auto_paused_on_plug", false) && plugged && !"InProgress".equals(stt)) {
+            return "Ladung nach Einstecken pausiert. Tippe auf „Laden starten“, um sie freizugeben.";
+        }
+        if (s.getBool("limit_stop_sent", false) && plugged && !"InProgress".equals(stt)) {
+            return "Limit von " + limit() + " % erreicht – Ladevorgang wurde gestoppt.";
+        }
+        if ("InProgress".equals(stt) && level != null && limitOn()) {
+            return "Aktiv: Stoppt automatisch bei " + limit() + " % (aktuell " + Math.round(level) + " %).";
+        }
+        if (!plugged) {
+            String p = limitOn() ? "Stopp bei " + limit() + " %" : "Kein festes Limit";
+            String sText = preventImmediateOn() ? " + Sofortladen verhindern" : "";
+            return "Bereit (" + p + sText + "). Kabel nicht eingesteckt.";
+        }
+        return "Wächter aktiv – überwacht den Ladevorgang im Hintergrund.";
+    }
+
+    /**
+     * Wendet sowohl „Sofortladen verhindern“ als auch das Ladelimit an.
+     */
     synchronized String enforceLimit() throws Exception {
         JSONObject st = status;
         JSONObject chg = Status.charging(st);
-        if (chg == null) return "stato di ricarica sconosciuto";
-        if ("Partial".equals(chg.optString("type"))) return "limite 80% nativo dell'auto attivo";
-        if (!"InProgress".equals(chg.optString("status"))) {
+        if (chg == null) return "Ladestatus unbekannt";
+        if ("Partial".equals(chg.optString("type"))) return "80%-Limit des Autos aktiv";
+
+        boolean plugged = chg.optBoolean("plugged", false);
+        boolean charging = "InProgress".equals(chg.optString("status"));
+
+        // Wenn Kabel abgezogen wurde: Sitzungs-Flags zurücksetzen
+        if (!plugged) {
             s.putBool("limit_stop_sent", false);
-            return "non in carica";
+            s.putBool("charge_manual_allowed", false);
+            s.putBool("auto_paused_on_plug", false);
+            return "nicht angeschlossen";
         }
-        if (s.getBool("limit_stop_sent", false)) return "stop al limite già inviato";
+
+        // 1) Sofortladen nach dem Einstecken verhindern
+        if (charging && preventImmediateOn() && !s.getBool("charge_manual_allowed", false)) {
+            if (Status.parsePt(chg.optString("nextDelayedTime", null)) == null) {
+                return "Sofortladen erkannt, aber Zeitplan-Info fehlt";
+            }
+            log.info("Sofortladen verhindern: Stoppe automatisch gestartete Ladung…");
+            Remote.Result r = charge(false, false);
+            if (r != null && r.ok()) {
+                s.putBool("auto_paused_on_plug", true);
+                return "Ladung nach Einstecken pausiert";
+            }
+            return "Pausieren nach Einstecken fehlgeschlagen";
+        }
+
+        if (!charging) {
+            return s.getBool("auto_paused_on_plug", false) ? "pausiert (wartet auf Start)" : "lädt nicht";
+        }
+
+        // 2) Ladelimit prüfen
+        if (s.getBool("limit_stop_sent", false)) return "Stopp bei Limit bereits gesendet";
         Double level = Status.level(st);
-        if (!limitOn() || level == null) return "in carica";
-        if ((int) Math.floor(level) < limit()) return "in carica, sotto il limite";
-        if (Status.parsePt(chg.optString("nextDelayedTime", null)) == null) return "limite raggiunto ma orario di ricarica sconosciuto";
-        log.info("Limite di ricarica " + limit() + "% raggiunto (batteria " + Math.round(level) + "%)");
+        if (!limitOn() || level == null) return "lädt";
+        if ((int) Math.floor(level) < limit()) return "lädt, unter Limit (" + limit() + " %)";
+        if (Status.parsePt(chg.optString("nextDelayedTime", null)) == null) return "Limit erreicht, Zeitplan-Info fehlt";
+
+        log.info("Ladelimit " + limit() + " % erreicht (Akku " + Math.round(level) + " %)");
         Remote.Result r = charge(false, false);
         if (r != null && r.ok()) {
             s.putBool("limit_stop_sent", true);
-            return "ricarica fermata al limite";
+            return "Ladung bei Limit gestoppt";
         }
-        log.info("Riprovo al prossimo controllo");
-        return "stop al limite non riuscito";
+        log.info("Neuer Versuch beim nächsten Intervall");
+        return "Stopp bei Limit fehlgeschlagen";
     }
 }
