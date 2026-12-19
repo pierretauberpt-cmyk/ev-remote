@@ -6,7 +6,7 @@ import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
 
-/** Servizio breve: legge lo stato, applica il limite di ricarica, programma il controllo successivo. */
+/** Kurzer Hintergrund-Service: Status lesen, Ladelimit & Sofortladen-Sperre anwenden, nächsten Check planen. */
 public class ChargeGuardService extends Service {
     @Override
     public IBinder onBind(Intent intent) {
@@ -16,7 +16,7 @@ public class ChargeGuardService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         ChargeGuard.createChannel(this);
-        android.app.Notification n = ChargeGuard.notification(this, "EV Remote", "Controllo della ricarica…");
+        android.app.Notification n = ChargeGuard.notification(this, "EV Remote", "Prüfe Ladestatus…");
         if (Build.VERSION.SDK_INT >= 34) startForeground(ChargeGuard.NOTIF_RUNNING, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         else startForeground(ChargeGuard.NOTIF_RUNNING, n);
 
@@ -30,11 +30,11 @@ public class ChargeGuardService extends Service {
                 summary = car.enforceLimit();
                 delay = ChargeGuard.nextDelayMs(car);
             } catch (Exception e) {
-                summary = "controllo non riuscito";
-                car.log.debug("Controllo ricarica non riuscito: " + e);
+                summary = "Prüfung fehlgeschlagen";
+                car.log.debug("Ladewächter fehlgeschlagen: " + e);
             }
-            if (car.limitOn()) ChargeGuard.schedule(this, delay);
-            car.log.debug("Controllo ricarica: " + summary + ", prossimo tra " + delay / 60_000 + " min");
+            if (car.guardActive()) ChargeGuard.schedule(this, delay);
+            car.log.debug("Ladewächter: " + summary + ", nächster Check in " + delay / 60_000 + " min");
             stopForeground(STOP_FOREGROUND_REMOVE);
             ChargeGuard.showSummary(this, car, summary, delay);
             stopSelf(startId);
